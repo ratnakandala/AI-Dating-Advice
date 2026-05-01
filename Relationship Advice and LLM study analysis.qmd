@@ -1,0 +1,507 @@
+---
+title: "llm"
+format: html
+editor: visual
+---
+
+```{r}
+library(readr)
+library(dplyr)
+library(tidyverse)
+library(easystats)
+library(correlation)
+data <- read_csv("C:/Users/User/Downloads/LLMs data.csv")
+str(data)
+```
+
+```{r}
+mean(data$Age)
+sd(data$Age)
+```
+
+```{r}
+
+library(dplyr)
+library(tidyr)
+library(ez)
+library(ggplot2)
+
+# Convert to long format
+df_long <- data %>%
+  pivot_longer(cols = c(SatGem, SatGpt),
+               names_to = "Model",
+               values_to = "Satisfaction")
+
+# Make factors
+df_long$Gender <- factor(df_long$Gender, labels = c("Male", "Female", "Other"))
+df_long$Model <- factor(df_long$Model, labels = c("Gemini", "GPT"))
+
+# Run mixed ANOVA (Model = within, Gender = between)
+anova_results <- ezANOVA(
+  data = df_long,
+  dv = Satisfaction,
+  wid = ID,              # assuming each row has a participant ID
+  within = .(Model),
+  between = .(Gender),
+  type = 3,
+  detailed = TRUE
+)
+
+print(anova_results)
+
+# Plot: Mean satisfaction by Model × Gender
+ggplot(df_long, aes(x = Model, y = Satisfaction, fill = Gender)) +
+  stat_summary(fun = mean, geom = "bar",
+               position = position_dodge(width = 0.8)) +
+  stat_summary(fun = mean, geom = "text", 
+               aes(label = round(..y.., 2)),
+               vjust = -0.5, 
+               position = position_dodge(width = 0.8)) +
+  labs(
+    title = "Satisfaction with Gemini vs GPT Responses",
+    x = "Model",
+    y = "Satisfaction"
+  ) +
+  theme_classic(base_size = 14)
+
+library(dplyr)
+
+df_long %>%
+  group_by(Gender, Model) %>%
+  summarise(
+    mean_satisfaction = mean(Satisfaction, na.rm = TRUE),
+    sd_satisfaction   = sd(Satisfaction, na.rm = TRUE),
+    n                 = n(),
+    .groups = "drop"
+  )
+
+
+```
+
+```{r}
+library(dplyr)
+
+data %>%
+  group_by(Gender) %>%
+  summarise(
+    mean_rel_gem = mean(Avg_reliable_Gem, na.rm = TRUE),
+    sd_rel_gem   = sd(Avg_reliable_Gem, na.rm = TRUE),
+    mean_help_gem = mean(Avg_helpful_Gem, na.rm = TRUE),
+    sd_help_gem   = sd(Avg_helpful_Gem, na.rm = TRUE),
+    mean_rel_gpt = mean(Avg_reliable_Gpt, na.rm = TRUE),
+    sd_rel_gpt   = sd(Avg_reliable_Gpt, na.rm = TRUE),
+    mean_help_gpt = mean(Avg_helpful_GPT, na.rm = TRUE),
+    sd_help_gpt   = sd(Avg_helpful_GPT, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  )
+
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+# Pivot into long format
+df_long2 <- data %>%
+  select(Gender, Avg_reliable_Gem, Avg_helpful_Gem, Avg_reliable_Gpt, Avg_helpful_GPT) %>%
+  pivot_longer(
+    cols = -Gender,
+    names_to = c("Measure", "Model"),
+    names_pattern = "Avg_(.*)_(.*)",   # splits into Measure (reliable/helpful) and Model (Gem/GPT)
+    values_to = "Rating"
+  )
+
+# Clean labels
+df_long2 <- df_long2 %>%
+  mutate(
+    Measure = recode(Measure,
+                     "reliable" = "Reliability",
+                     "helpful" = "Helpfulness"),
+    Model = recode(Model,
+                   "Gem" = "Gemini",
+                   "Gpt" = "GPT",
+                   "GPT" = "GPT")
+  )
+
+# Plot with numbers only, no error bars
+ggplot(df_long2, aes(x = Model, y = Rating, fill = Gender)) +
+  stat_summary(fun = mean, geom = "bar", position = position_dodge(width = 0.8)) +
+  stat_summary(
+    fun = mean,
+    geom = "text",
+    aes(label = round(..y.., 2)),
+    position = position_dodge(width = 0.8),
+    vjust = -0.5
+  ) +
+  facet_wrap(~Measure) +
+  labs(
+    title = "Perceived Reliability and Helpfulness of Gemini vs GPT",
+    x = "Model",
+    y = "Average Rating"
+  ) +
+  theme_minimal(base_size = 14)
+
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+df_long_att <- data %>%
+  select(Gender, Avg_Att_Pre, Avg_Att_Post) %>%
+  pivot_longer(
+    cols = -Gender,
+    names_to = "Time",
+    values_to = "Rating"
+  ) %>%
+  mutate(
+    Time = case_when(
+      Time == "Avg_Att_Pre" ~ "Pre-Attitudes",
+      Time == "Avg_Att_Post" ~ "Post-Attitudes"
+    ),
+    Time = factor(Time, levels = c("Pre-Attitudes", "Post-Attitudes")),
+    Gender = factor(Gender,
+                    levels = c(1, 2, 3),
+                    labels = c("Male", "Female", "Other"))
+  )
+
+# Plot
+ggplot(df_long_att, aes(x = Time, y = Rating, fill = Gender)) +
+  stat_summary(
+    fun = mean,
+    geom = "bar",
+    position = position_dodge(width = 0.8)
+  ) +
+  stat_summary(
+    fun = mean,
+    geom = "text",
+    aes(label = round(..y.., 2)),
+    position = position_dodge(width = 0.8),
+    vjust = -0.5
+  ) +
+  labs(
+    title = "Average Attitude Ratings Pre and Post Task",
+    x = "Time",
+    y = "Average Rating",
+    fill = "Gender"
+  ) +
+  theme_classic(base_size = 14)
+
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(lme4)
+library(lmerTest)
+library(emmeans)
+library(effsize)
+
+# 1. Pivot to long format
+df_long_att <- data %>%
+  select(ID, Gender, Avg_Att_Pre, Avg_Att_Post) %>%
+  pivot_longer(
+    cols = c(Avg_Att_Pre, Avg_Att_Post),
+    names_to = "Time",
+    values_to = "Rating"
+  ) %>%
+  mutate(
+    Time = factor(Time, levels = c("Avg_Att_Pre", "Avg_Att_Post")),
+    Gender = factor(Gender)
+  )
+
+# 2. Fit linear mixed model
+model <- lmer(Rating ~ Time * Gender + (1 | ID), data = df_long_att)
+summary(model)
+
+# 3. Estimated marginal means (EMMs)
+emm <- emmeans(model, ~ Time | Gender)
+emm  # mean Pre/Post per gender
+
+# 4. Pairwise comparisons Pre vs Post for each gender
+pairs(emm)  # provides estimate, SE, t-ratio, p-value
+
+# 5. Optional: compute repeated-measures Cohen's d for each gender
+# Split data by gender
+effect_sizes <- df_long_att %>%
+  group_by(Gender) %>%
+  summarise(
+    d = cohen.d(Rating[Time == "Avg_Att_Post"],
+                Rating[Time == "Avg_Att_Pre"],
+                paired = TRUE)$estimate
+  )
+effect_sizes
+```
+
+```{r}
+# install if not already installed
+install.packages("psych")
+
+library(psych)
+
+alpha(data[, c("AI attitude_1", "AI attitude_2R", "AI attitude_3R", "AI attitude_4", "AI attitude_5R", "AI attitude_6R", "AI attitude_7", "AI attitude_8", "AI attitude_9R","AI attitude_10", "AI attitude_11", "AI attitude_12R", "AI attitude_13R","AI attitude_14", "AI attitude_15R", "AI attitude_16R", "AI attitude_17", "AI attitude_18R", "AI attitude_19", "AI attitude_20R")])
+
+alpha(data[, c("reliable_1", "reliable_2", "reliable_3", "reliable_4", "reliable_5")])
+
+
+```
+
+```{r}
+t_test_result <- t.test(data$Avg_Att_Pre, data$Avg_Att_Post, paired = TRUE)
+print(t_test_result)
+
+t_test_result <- t.test(data$SatGem, data$SatGpt, paired = TRUE)
+print(t_test_result)
+
+library(effsize)
+
+# Compute paired Cohen's d
+cohen_d <- cohen.d(data$Avg_Att_Post, data$Avg_Att_Pre, paired = TRUE)
+print(cohen_d)
+
+```
+
+```{r}
+mean(data$Age, na.rm = TRUE)
+sd(data$Age, na.rm = TRUE)
+
+# Range
+range(data$Age, na.rm = TRUE)
+
+# Or all at once with summary
+summary(data$Age)
+
+
+
+data$RGem_num <- suppressWarnings(as.numeric(data$RGem))
+data$RGPT_num <- suppressWarnings(as.numeric(data$RGPT))
+
+# Now calculate means (ignoring NAs)
+mean(data$SatGem)
+mean(data$RGem_num, na.rm = TRUE)
+mean(data$SatGpt)
+mean(data$RGPT_num, na.rm = TRUE)
+```
+
+```{r}
+data1 <- data %>%
+  select(Avg_Att_Pre, SatGem, RGem_num, SatGpt, RGPT_num, Avg_reliable_Gem, Avg_helpful_Gem, Avg_helpful_GPT, Avg_reliable_Gpt, Avg_Att_Post, Gender, Age)
+correlation_results <- correlation(data1)
+correlation_results
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+# Barplot: Satisfaction with Gemini by Gender (separate panels)
+ggplot(data, aes(x = SatGem)) +
+  geom_bar(aes(fill = SatGem)) +
+  labs(title = "Satisfaction with Gemini by Gender",
+       x = "Satisfaction (Gemini)",
+       y = "Count") +
+  facet_wrap(~Gender) +
+  theme_minimal()
+
+
+# Barplot: Satisfaction with GPT by Gender (separate panels)
+ggplot(data, aes(x = SatGpt)) +
+  geom_bar(aes(fill = SatGpt)) +
+  labs(title = "Satisfaction with GPT by Gender",
+       x = "Satisfaction (GPT)",
+       y = "Count") +
+  facet_wrap(~Gender) +
+  theme_minimal()
+
+```
+
+```{r}
+# Barplot: Mean Rating for Gemini by Gender (separate panels)
+library(ggplot2)
+library(dplyr)
+
+# Summarize mean and standard error for Gemini rating
+gem_summary <- data %>%
+  group_by(Gender) %>%
+  summarise(
+    mean_rating = mean(RGem_num, na.rm=TRUE),
+    se_rating = sd(RGem_num, na.rm=TRUE)/sqrt(n())
+  )
+
+# Summarize mean and standard error for GPT rating
+gpt_summary <- data %>%
+  group_by(Gender) %>%
+  summarise(
+    mean_rating = mean(RGPT_num, na.rm=TRUE),
+    se_rating = sd(RGPT_num, na.rm=TRUE)/sqrt(n())
+  )
+
+# Bar plot for Gemini ratings with error bars and labels
+ggplot(gem_summary, aes(x = Gender, y = mean_rating, fill = Gender)) +
+  geom_bar(stat = "identity") +
+  geom_text(aes(label = round(mean_rating,2)), vjust = -0.5) +
+  labs(title = "Mean Ratings for Gemini's Response by Gender",
+       x = "Gender", y = "Mean Rating (Gemini)") +
+  theme_minimal()
+
+# Bar plot for GPT ratings with error bars and labels
+ggplot(gpt_summary, aes(x = Gender, y = mean_rating, fill = Gender)) +
+  geom_bar(stat = "identity") +
+  geom_text(aes(label = round(mean_rating,2)), vjust = -0.5) +
+  labs(title = "Mean Ratings for GPT's Response by Gender",
+       x = "Gender", y = "Mean Rating (GPT)") +
+  theme_minimal()
+
+```
+
+```{r}
+# Assuming the following columns in your data:
+# Model (factor: "Gemini", "GPT")
+# Satisfaction, Reliability, Helpfulness (continuous or ordinal)
+library(car)
+
+# Combine all rating variables
+manova_model <- manova(cbind(Satisfaction, Reliability, Helpfulness) ~ Model, data = df)
+summary(manova_model)
+# For univariate result:
+summary.aov(manova_model)
+
+```
+
+```{r}
+data<- data  %>%
+  mutate(
+    Gender = as.factor(Gender)
+  )
+library(car)
+manova_model <- manova(cbind(SatGpt, Avg_reliable_Gpt, Avg_helpful_Gpt) ~ Gender, data = data)
+summary.aov(manova_model)
+
+```
+
+```{r}
+att_data <- data %>%
+  filter(Gender %in% c(1, 2)) %>%   # keep only male & female
+  select(Gender, Avg_Att_Pre, Avg_Att_Post) %>%
+  pivot_longer(
+    cols = c(Avg_Att_Pre, Avg_Att_Post),
+    names_to = "Time",
+    values_to = "Score"
+  ) %>%
+  mutate(
+    Time = factor(Time, 
+                  levels = c("Avg_Att_Pre", "Avg_Att_Post"),
+                  labels = c("Pre-Attitudes", "Post-Attitudes")),
+    Gender = factor(Gender,
+                    levels = c(1, 2),
+                    labels = c("Male", "Female"))
+  )
+
+ggplot(att_data, aes(x = Gender, y = Score, fill = Time)) +
+  stat_summary(fun = mean, geom = "bar", position = "dodge", width = 0.7) +
+  stat_summary(fun.data = mean_se, geom = "errorbar",
+               position = position_dodge(width = 0.7), width = 0.2) +
+  labs(title = "Participants' Average Attitudes toward LLMs (Pre vs Post) by Gender",
+       x = "Gender",
+       y = "Mean Attitude Score") +
+  theme_classic() +
+  scale_fill_manual(values = c("red", "orange")) +
+  coord_cartesian(ylim = c(4, 7))
+
+
+
+```
+
+```{r}
+library(ggplot2)
+
+# Calculate means for labels
+label_data <- att_data %>%
+  group_by(Time) %>%
+  summarise(MeanScore = mean(Score))
+
+ggplot(att_data, aes(x = Time, y = Score, fill = Time)) +
+  stat_summary(fun = mean, geom = "bar", width = 0.4) +     # width = 0.4 for thinner bars
+  geom_text(data = label_data, aes(x = Time, y = MeanScore, label = round(MeanScore, 2)),
+            vjust = -0.5, size = 3) +
+  labs(title = "Participants' Average Attitudes towards LLMs (Pre vs Post)",
+       x = "",
+       y = "Mean Attitude Score") +
+  theme_classic() +
+  scale_fill_manual(values = c("#66c2a5", "#fc8d62"))
+
+
+```
+
+```{r}
+t_test_result <- t.test(data$Avg_Att_Pre, data$Avg_Att_Post, paired = TRUE)
+
+t_test_result
+
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+sat_data <- data %>%
+  select(SatGem, SatGpt) %>%
+  pivot_longer(cols = c(SatGem, SatGpt),
+               names_to = "Model",
+               values_to = "Satisfaction")
+
+# Calculate mean for each model for bar labels
+label_data <- sat_data %>%
+  group_by(Model) %>%
+  summarise(MeanSat = mean(Satisfaction, na.rm=TRUE))
+
+ggplot(sat_data, aes(x = Model, y = Satisfaction, fill = Model)) +
+  stat_summary(fun = mean, geom = "bar", position = "dodge", width = 0.4) + # width=1 for no gap
+  geom_text(data = label_data,
+            aes(x = Model, y = MeanSat, label = round(MeanSat, 2)),
+            vjust = -0.5, size = 3) +
+  scale_x_discrete(labels = c("SatGem" = "Gemini", "SatGpt" = "ChatGPT")) +
+  labs(
+    title = "Mean User Satisfaction Ratings of LLM Model's Responses",
+    x = "LLM",
+    y = "Satisfaction Score"
+  ) +
+  theme_classic() +
+  theme(legend.position = "none")
+
+
+```
+
+```{r}
+library(dplyr)
+
+data %>%
+  group_by(rel_status) %>%
+  summarise(count = n()) %>%
+  mutate(percentage = round((count / sum(count)) * 100, 2))
+
+```
+
+```{r}
+data <- data %>%
+  mutate(
+    Pol_Lean_Group = ifelse(Political <= 5, "Liberal", "Conservative")
+  )
+
+# Calculate percentages of each group
+percentages <- data %>%
+  count(Pol_Lean_Group) %>%
+  mutate(Percent = n / sum(n) * 100)
+
+print(percentages)
+```
+
+```{r}
+mean(data$Avg_helpful_GPT)
+mean(data$Avg_reliable_Gpt)
+
+mean(data$Avg_helpful_Gem)
+mean(data$Avg_reliable_Gem)
+```
